@@ -1,0 +1,14 @@
+{
+  "name": "stellaris-tech-tree-viewer",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs --open",
+    "test": "node --test tests/*.test.mjs",
+    "build:win": "powershell -NoProfile -File desktop/build.ps1"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+import {buildTree} from '../src/tree-catalog.mjs';
+import {encodePng,readUnlockIcon} from '../src/art.mjs';
+
+async function fixture(t) {
+  const root=await mkdtemp(path.join(tmpdir(),'st-tech-test-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const gameDir=path.join(root,'game'),userDir=path.join(root,'user'),modDir=path.join(root,'mod');
+  async function put(where,file,body){const to=path.join(where,file);await mkdir(path.dirname(to),{recursive:true});await writeFile(to,body);}
+  await put(gameDir,'common/technology/00_test.txt','tech_alpha = { area = engineering tier = 1 cost = 10 } tech_beta = { area = engineering prerequisites = { tech_alpha } tier = 2 }');
+  await put(gameDir,'common/buildings/00_test.txt','test_building = { prerequisites = { tech_alpha } base_buildtime = 90 resources = { cost = { minerals = 60 } upkeep = { energy = 3 } produces = { alloys = 5 } } }');
+  await put(gameDir,'common/component_templates/00_test.txt','utility_component_template = { key = test_component prerequisites = { tech_alpha } resources = { cost = { alloys = 10 } } }');
+  await put(gameDir,'common/megastructures/00_test.txt','test_megastructure = { prerequisites = { tech_alpha } build_time = 180 resources = { cost = { alloys = 200 } } }');
+  await put(gameDir,'common/traditions/00_test.txt','tr_test = { potential = { has_technology = tech_alpha } modifier = { planet_jobs_produces_mult = 0.1 } } tr_alternative = { potential = { OR = { has_technology = tech_beta has_tradition = tr_other } } }');
+  await put(gameDir,'common/ascension_perks/00_test.txt','ap_test = { possible = { has_technology = tech_alpha } }');
+  const png=encodePng({width:1,height:1,pixels:Buffer.from([10,200,190,255])});
+  await put(gameDir,'gfx/interface/icons/buildings/test_building.png',png);
+  await put(gameDir,'gfx/interface/icons/technologies/tech_alpha.png',png);
+  await put(gameDir,'localisation/test_l_english.yml','l_english:\n tech_alpha:0 "Fixture Drive"\n test_building:0 "Fixture Foundry"\n minerals:0 "Minerals"\n energy:0 "Energy"\n alloys:0 "Alloys"');
+  await put(userDir,'dlc_load.json',JSON.stringify({enabled_mods:['mod/test.mod']}));
+  await put(userDir,'mod/test.mod','name="Fixture Overlay" path="'+modDir.replaceAll('\\','/')+'"');
+  await put(modDir,'common/buildings/00_test.txt','test_building = { prerequisites = { tech_alpha } base_buildtime = 90 resources = { cost = { minerals = 75 } upkeep = { energy = 3 } produces = { alloys = 5 } } }');
+  return {gameDir,userDir,png};
+}
+test('auto-reads playset overlay, unlock categories, prerequisites, facts and artwork',async t=>{
+  const v=await fixture(t), tree=await buildTree(v);
+  const alpha=tree.techs.find(i=>i.id==='tech_alpha'),beta=tree.techs.find(i=>i.id==='tech_beta');
+  assert.deepEqual(tree.mods,['Fixture Overlay']);
+  assert.deepEqual(beta.prerequisiteGroups,[['tech_alpha']]);
+  const b=alpha.unlockDetails.find(x=>x.id==='test_building');
+  assert.equal(b.zh,'Fixture Foundry');
+  assert.deepEqual(b.costs,['Minerals 75']);
+  assert.deepEqual(b.upkeep,['Energy 3']);
+  assert.match(b.effects.join(' '),/Alloys 5/);
+  assert.match(b.conditions.join(' '),/90/);
+  assert.deepEqual(await readUnlockIcon(tree.assets.get(b.artId)),v.png);
+  assert.ok(tree.icons.has('tech_alpha'));
+  assert.deepEqual(alpha.unlockDetails.map(x=>x.id).sort(),['ap_test','test_building','test_component','test_megastructure','tr_test']);
+  assert.equal(beta.unlockDetails.find(x=>x.id==='tr_alternative').conditional,true);
+  assert.ok(!alpha.unlockDetails.some(x=>x.id==='tr_alternative'));
+});
+test('loopback server discovers data on startup and has no unrelated routes',async t=>{
+  const v=await fixture(t);
+  const child=spawn(process.execPath,['server.mjs'],{env:{...process.env,STELLARIS_GAME_DIR:v.gameDir,STELLARIS_USER_DIR:v.userDir},stdio:['ignore','pipe','pipe'],windowsHide:true});
+  const lines=createInterface({input:child.stdout});
+  t.after(async()=>{lines.close();if(child.exitCode===null){const closed=once(child,'exit');child.kill();await closed;}});
+  const [base]=await once(lines,'line',{signal:AbortSignal.timeout(8000)});
+  assert.match(base,/^http:\/\/127\.0\.0\.1:/);
+  const payload=await fetch(base+'/api/tree').then(r=>r.json());
+  assert.equal(payload.techs.length,2);
+  assert.equal(payload.mode,'mods');
+  assert.equal(payload.sources.gameDir,v.gameDir);
+  assert.match(payload.sources.playsetFile,/dlc_load\.json$/);
+  assert.deepEqual(payload.modSources.map(x=>x.name),['Fixture Overlay']);
+  assert.equal((await fetch(base+'/')).status,200);
+  assert.equal((await fetch(base+'/api/icon?id=tech_alpha')).headers.get('content-type'),'image/png');
+  assert.equal((await fetch(base+'/api/campaigns')).status,404);
+  assert.equal((await fetch(base+'/api/tree',{headers:{'sec-fetch-site':'cross-site'}})).status,403);
+  assert.equal((await fetch(base+'/api/reload',{method:'POST'})).status,403);
+  const reload=await fetch(base+'/api/reload',{method:'POST',headers:{Origin:base}}).then(r=>r.json());
+  assert.equal(reload.revision,2);
+  const baseOnly=await fetch(base+'/api/reload?mode=base',{method:'POST',headers:{Origin:base}}).then(r=>r.json());
+  assert.equal(baseOnly.mode,'base');
+  assert.equal(baseOnly.mods.length,0);
+  assert.deepEqual(baseOnly.techs.find(t=>t.id==='tech_alpha').unlockDetails.find(x=>x.id==='test_building').costs,['Minerals 60']);
+});

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>群星科技树查看器 · Stellaris Tech Tree Viewer</title>
+<link rel="stylesheet" href="/graph.css"><link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><div><p class="eyebrow">STELLARIS · LOCAL GAME DATA</p><h1>群星科技树查看器</h1><p class="lede">支持模组：查看当前启用模组的科技树与解锁详情</p></div><div class="source-controls"><label for="source-mode">数据来源</label><select id="source-mode"><option value="mods">启动器启用模组</option><option value="base">仅游戏文件</option></select><button type="button" id="reload">重新读取</button></div></header>
+<p id="status" role="status">正在读取本机群星科技与模组…</p>
+<details id="sources"><summary>查看读取位置与模组顺序</summary><div id="source-files"></div></details>
+<main>
+  <section class="browser pane" aria-label="查找科技">
+    <label class="search-label" for="search">查找科技 <kbd>/</kbd></label><input id="search" type="search" placeholder="科技名、解锁内容或 ID" autocomplete="off">
+    <label for="area">研究领域</label><select id="area"><option value="">全部领域</option><option value="physics">物理学</option><option value="society">社会学</option><option value="engineering">工程学</option></select>
+    <p id="count" class="muted"></p><div id="results" aria-label="科技搜索结果"></div>
+  </section>
+  <section class="map pane" aria-label="科技关系图">
+    <div class="map-head"><div><h2>科技关系</h2><p class="map-hint">拖动平移 · 滚轮缩放 · 点击查看解锁</p></div><div><button id="out" type="button" aria-label="缩小">−</button><button id="in" type="button" aria-label="放大">+</button><button id="fit" type="button">适配视图</button></div></div>
+    <div id="graph"></div>
+  </section>
+  <aside class="pane detail" id="detail" aria-label="科技详情"><p class="muted">选择科技查看详情。</p></aside>
+</main>
+</body></html>
